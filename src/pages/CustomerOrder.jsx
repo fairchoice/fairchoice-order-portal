@@ -1870,6 +1870,7 @@ useEffect(() => {
     return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
   }, [isSubmittingOrder]);
   const [orders, setOrders] = useState([]);
+  const ordersRefreshRef = useRef(null);
   const [expandedOrders, setExpandedOrders] = useState({});
   const [returnOrder, setReturnOrder] = useState(null);
 
@@ -3429,7 +3430,7 @@ useEffect(() => {
     if(refreshed){setSelectedCustomerAccount(refreshed);setPriceMode(getCustomerPriceModeValue(refreshed,{...pricingSettings,price_codes:freshCodes || []}));}
   };
 
-const fetchOrders = async ({ throwOnError = false } = {}) => {
+const performOrdersRefresh = async () => {
   try {
     // Orders and the processing queue are independent reads. Start both together
     // so Received Orders does not wait for one network request before starting
@@ -3613,12 +3614,43 @@ const fetchOrders = async ({ throwOnError = false } = {}) => {
     setOrders(mergeOperationalOrders(mappedOrders, processingQueueOrders));
   } catch (error) {
     console.error("Orders loading error:", error);
-    if (throwOnError) throw error;
+    throw error;
   }
 };
 
 
 
+
+const fetchOrders = async ({ throwOnError = false } = {}) => {
+  // Share overlapping reads, but schedule a fresh read for callers arriving
+  // during a refresh so a completed mutation cannot be hidden by stale data.
+  let task = ordersRefreshRef.current;
+  if (task) {
+    if (!task.next) {
+      const next = { promise: null, next: null };
+      next.promise = task.promise.catch(() => {}).then(() => {
+        ordersRefreshRef.current = next;
+        return performOrdersRefresh();
+      }).finally(() => {
+        if (ordersRefreshRef.current === next) ordersRefreshRef.current = null;
+      });
+      task.next = next;
+    }
+    task = task.next;
+  } else {
+    task = { promise: null, next: null };
+    ordersRefreshRef.current = task;
+    const current = task;
+    current.promise = performOrdersRefresh().finally(() => {
+      if (ordersRefreshRef.current === current && !current.next) ordersRefreshRef.current = null;
+    });
+  }
+  try {
+    await task.promise;
+  } catch (error) {
+    if (throwOnError) throw error;
+  }
+};
 
 const openBackOffice = async () => {
   console.info("[BackOfficeNavigation] click", {
