@@ -1351,7 +1351,7 @@ const buildDeliveryPaymentAllocations = ({
 
   const saveCashCollection = async (order) => {
     if (savingPayment || savingPaymentRef.current) return;
-    savingPaymentRef.current = true;
+
 
 
 
@@ -1442,6 +1442,7 @@ const paymentCollected = isCredit ? "No" : "Yes";
 
 
 
+    savingPaymentRef.current = true;
     setSavingPayment(true);
     try {
       if (deliveryWallet.useWallet && !deliveryWallet.alreadyApplied) {
