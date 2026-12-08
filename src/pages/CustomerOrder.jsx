@@ -3350,14 +3350,15 @@ useEffect(() => {
     if (!supabase) return;
     // Load the visible ordering experience first. Products were previously
     // requested once here and again by the mount effect, which delayed entry.
+    if (page === "warehouse") return;
     void Promise.all([fetchProducts(), fetchHomepageContent()]);
-  }, [orderCountry]);
+  }, [orderCountry, page === "warehouse"]);
 
 
 
 
   useEffect(() => {
-    if (!supabase || (!isCustomer && !isSalesRep)) return undefined;
+    if (!supabase || page === "warehouse" || (!isCustomer && !isSalesRep)) return undefined;
 
 
 
@@ -3382,7 +3383,7 @@ useEffect(() => {
 
     const timerId = window.setTimeout(loadAnalytics, 250);
     return () => window.clearTimeout(timerId);
-  }, [orderCountry, isCustomer, isSalesRep]);
+  }, [orderCountry, isCustomer, isSalesRep, page === "warehouse"]);
 
 
 
