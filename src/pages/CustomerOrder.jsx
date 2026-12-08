@@ -1871,6 +1871,7 @@ useEffect(() => {
   }, [isSubmittingOrder]);
   const [orders, setOrders] = useState([]);
   const ordersRefreshRef = useRef(null);
+  const [warehouseLoadState, setWarehouseLoadState] = useState("loading");
   const [expandedOrders, setExpandedOrders] = useState({});
   const [returnOrder, setReturnOrder] = useState(null);
 
@@ -3431,6 +3432,7 @@ useEffect(() => {
   };
 
 const performOrdersRefresh = async () => {
+  setWarehouseLoadState("loading");
   try {
     // Orders and the processing queue are independent reads. Start both together
     // so Received Orders does not wait for one network request before starting
@@ -3589,6 +3591,7 @@ const performOrdersRefresh = async () => {
       return mappedOrders;
     };
     const activeRead = Promise.resolve(activeOrdersPromise).then(result => {
+      setWarehouseLoadState(result.error ? "error" : "ready");
       if (!result.error && page === "warehouse") {
         const active = mapOrders(result.data || []);
         setOrders(previous => [...active, ...previous.filter(order => !activeStatuses.includes(order.status) && !active.some(row => row.dbId === order.dbId))]);
@@ -3614,6 +3617,7 @@ const performOrdersRefresh = async () => {
     setOrders(mergeOperationalOrders(mappedOrders, processingQueueOrders));
   } catch (error) {
     console.error("Orders loading error:", error);
+    setWarehouseLoadState(current => current === "ready" ? current : "error");
     throw error;
   }
 };
@@ -6282,7 +6286,14 @@ const backOfficeContent = comingSoonTitle ? (
 
 
 
-    {page === "warehouse" && (
+    {page === "warehouse" && warehouseLoadState !== "ready" && (
+      <div role={warehouseLoadState === "error" ? "alert" : "status"} style={{ padding: 16 }}>
+        {warehouseLoadState === "error" ? (
+          <>Unable to load warehouse orders. <button type="button" onClick={() => fetchOrders()}>Retry</button></>
+        ) : "Loading warehouse orders…"}
+      </div>
+    )}
+    {page === "warehouse" && (warehouseLoadState === "ready" || orders.length > 0) && (
       <Warehouse
         orders={orders}
         printPickingList={printPickingList}
