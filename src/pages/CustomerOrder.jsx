@@ -3450,15 +3450,9 @@ const fetchOrders = async ({ throwOnError = false } = {}) => {
       .order("created_at", { ascending: false })
       .limit(50);
 
-    const [activeResult, recentResult, processingQueueRaw] = await Promise.all([
-      activeOrdersPromise,
-      recentOrdersPromise,
-      processingQueuePromise,
-    ]);
-    if (activeResult.error) throw activeResult.error;
-    if (recentResult.error) throw recentResult.error;
+    const mapOrders = (rawOrders) => {
     const uniqueOrders = new Map();
-    [...(activeResult.data || []), ...(recentResult.data || [])].forEach((order) => {
+    [...rawOrders].forEach((order) => {
       if (!uniqueOrders.has(String(order.id))) uniqueOrders.set(String(order.id), order);
     });
     const data = [...uniqueOrders.values()].sort(
@@ -3590,6 +3584,22 @@ const fetchOrders = async ({ throwOnError = false } = {}) => {
 
 
 
+
+      return mappedOrders;
+    };
+    const activeRead = Promise.resolve(activeOrdersPromise).then(result => {
+      if (!result.error && page === "warehouse") {
+        const active = mapOrders(result.data || []);
+        setOrders(previous => [...active, ...previous.filter(order => !activeStatuses.includes(order.status) && !active.some(row => row.dbId === order.dbId))]);
+      }
+      return result;
+    });
+    const [activeResult, recentResult, processingQueueRaw] = await Promise.all([
+      activeRead, recentOrdersPromise, processingQueuePromise,
+    ]);
+    if (activeResult.error) throw activeResult.error;
+    if (recentResult.error) throw recentResult.error;
+    const mappedOrders = mapOrders([...(activeResult.data || []), ...(recentResult.data || [])]);
     const processingQueueOrders = (processingQueueRaw || []).map((order) => ({
       ...order,
       createdAt: order.createdAt
