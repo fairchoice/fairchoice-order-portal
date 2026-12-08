@@ -1167,11 +1167,14 @@ const openCashCollection = async (order) => {
       );
       if (lookupError) throw lookupError;
       if (!currentOrder) throw new Error("Order not found. Refresh before confirming delivery.");
-      if (String(currentOrder.status || "").trim().toLowerCase() === "delivered" ||
-          currentOrder.delivered_at || currentOrder.delivered_confirmed_by) {
+      if (String(currentOrder.status || "").trim().toLowerCase() === "delivered") {
         await refreshOrders();
-        alert("This delivery is already recorded. No duplicate confirmation was made.");
+        if (!isPaymentCollected(order)) openCashCollection({ ...order, status: "Delivered" });
         return;
+      }
+      if (currentOrder.delivered_at) {
+        await refreshOrders();
+        throw new Error("Delivery timestamp exists but status is inconsistent. No duplicate confirmation was made.");
       }
       if (String(currentOrder.status || "").trim().toLowerCase() !== "ready for driver") {
         await refreshOrders();
@@ -1445,6 +1448,20 @@ const paymentCollected = isCredit ? "No" : "Yes";
     savingPaymentRef.current = true;
     setSavingPayment(true);
     try {
+      const orderNumber = String(order.orderId || order.order_number || "");
+      if (!orderNumber) throw new Error("Missing order number.");
+      const { data: existingOrder, error: orderError } = await supabase.from("orders")
+        .select("id,status,payment_collected").eq("order_number", orderNumber).maybeSingle();
+      if (orderError || !existingOrder) throw new Error("Unable to verify original order.");
+      const { data: existingPayments, error: paymentError } = await supabase.from("customer_payments")
+        .select("id").eq("order_id", existingOrder.id).eq("source", "DRIVER_DELIVERY_COLLECTION")
+        .eq("status", "POSTED").limit(1);
+      if (paymentError) throw new Error("Unable to verify existing driver collection.");
+      if (isPaymentCollected(existingOrder) || existingPayments?.length) {
+        markCollectionCompleted(order);
+        alert("This order has already been collected. No duplicate payment was created.");
+        return;
+      }
       if (deliveryWallet.useWallet && !deliveryWallet.alreadyApplied) {
         const orderUuid = order.id || order.dbId || order.order_uuid || null;
         const walletUsername = String(loggedInUser.username || loggedInUser.user_name || "").trim();
