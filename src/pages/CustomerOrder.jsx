@@ -3434,19 +3434,27 @@ useEffect(() => {
 const performOrdersRefresh = async () => {
   setWarehouseLoadState("loading");
   try {
-    // Orders and the processing queue are independent reads. Start both together
-    // so Received Orders does not wait for one network request before starting
-    // the other. This changes loading time only; merge/order behaviour is unchanged.
-    const processingQueuePromise = loadProcessingQueueOrders();
-    // Always fetch every active order separately. A global newest-50 limit
-    // hid older Received/Warehouse orders when newer customer orders arrived.
-    // This is read-only and does not touch invoice/payment/credit records.
+    // Prioritize active work and delivered orders awaiting cash collection.
+    // Read small, stable pages before loading history and the processing queue
+    // to avoid launching several heavy JSON requests at the same time.
     const activeStatuses = ["Received", "Warehouse Packing", "Ready For Driver"];
-    const activeOrdersPromise = supabase
-      .from("orders")
-      .select("*, order_items(*)")
-      .in("status", activeStatuses)
-      .order("created_at", { ascending: false });
+    const operationalFilter = 'status.in.(Received,"Warehouse Packing","Ready For Driver"),and(status.eq.Delivered,delivered_at.gte.2026-10-19,or(payment_collected.is.null,payment_collected.eq.No))';
+    const loadOperationalOrders = async () => {
+      const pageSize = 50;
+      const rows = [];
+      for (let from = 0; ; from += pageSize) {
+        const { data, error } = await supabase
+          .from("orders")
+          .select("*, order_items(*)")
+          .or(operationalFilter)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(from, from + pageSize - 1);
+        if (error) return { data: null, error };
+        rows.push(...(data || []));
+        if ((data || []).length < pageSize) return { data: rows, error: null };
+      }
+    };
     const recentOrdersPromise = supabase
       .from("orders")
       .select("*, order_items(*)")
@@ -3590,20 +3598,21 @@ const performOrdersRefresh = async () => {
 
       return mappedOrders;
     };
-    const activeRead = Promise.resolve(activeOrdersPromise).then(result => {
-      setWarehouseLoadState(result.error ? "error" : "ready");
-      if (!result.error && page === "warehouse") {
-        const active = mapOrders(result.data || []);
-        setOrders(previous => [...active, ...previous.filter(order => !activeStatuses.includes(order.status) && !active.some(row => row.dbId === order.dbId))]);
-      }
-      return result;
-    });
-    const [activeResult, recentResult, processingQueueRaw] = await Promise.all([
-      activeRead, recentOrdersPromise, processingQueuePromise,
-    ]);
-    if (activeResult.error) throw activeResult.error;
+    const operationalResult = await loadOperationalOrders();
+    if (operationalResult.error) {
+      setWarehouseLoadState("error");
+      throw operationalResult.error;
+    }
+    setWarehouseLoadState("ready");
+    if (page === "warehouse") {
+      const active = mapOrders((operationalResult.data || []).filter(order => activeStatuses.includes(order.status)));
+      setOrders(previous => [...active, ...previous.filter(order => !activeStatuses.includes(order.status) && !active.some(row => row.dbId === order.dbId))]);
+    }
+    // Supabase query builders are lazy. Await each request before starting the next.
+    const recentResult = await recentOrdersPromise;
     if (recentResult.error) throw recentResult.error;
-    const mappedOrders = mapOrders([...(activeResult.data || []), ...(recentResult.data || [])]);
+    const processingQueueRaw = await loadProcessingQueueOrders();
+    const mappedOrders = mapOrders([...(operationalResult.data || []), ...(recentResult.data || [])]);
     const processingQueueOrders = (processingQueueRaw || []).map((order) => ({
       ...order,
       createdAt: order.createdAt
